@@ -1,14 +1,21 @@
+import os
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 
-from package_release import ARCHIVE_NAME, bundle_files
+from package_release import ARCHIVE_NAME, bundle_files, validate_executable_version
 from version import VERSION
 
 
 class WindowsReleaseTests(TestCase):
     def test_release_archive_uses_the_versioned_windows_name(self):
         self.assertEqual(ARCHIVE_NAME, f'Cold-Steel-II-Save-Editor-v{VERSION}-Windows.zip')
+
+    @skipUnless(os.name == "nt", "Windows version resources")
+    def test_release_rejects_a_binary_with_a_different_version(self):
+        with self.assertRaisesRegex(ValueError, 'executable version does not match'):
+            validate_executable_version(Path(sys.executable))
 
     def test_only_expected_documents_assets_and_runtime_paths_can_be_packaged(self):
         with TemporaryDirectory() as directory:

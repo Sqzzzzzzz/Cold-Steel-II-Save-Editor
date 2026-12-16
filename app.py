@@ -46,11 +46,13 @@ def main() -> int:
     core = EditorCore(args.game, profile=profile, storage=None if args.demo else SteamSaveStorage())
     if args.smoke_test_clean:
         core.set_language("en")
-    window = MainWindow(core)
+    window = MainWindow(core, enable_updates=not (smoke or args.demo))
     screen = app.primaryScreen()
     if screen is not None:
         window.fit_work_area(screen.availableSize())
     window.show()
+    if window.updates is not None:
+        window.updates.schedule_startup()
     if args.smoke_test_clean:
         window.initial_load_timer.stop()
         window.scan_game(Path(temporary.name) / "missing-install", silent=True)

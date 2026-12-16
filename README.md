@@ -14,7 +14,7 @@ An offline inventory editor for **The Legend of Heroes: Trails of Cold Steel II*
 - Add, remove, or change quantities for individual items or selections. Review, undo, or reset edits before saving.
 - View equipment stats, master quartz abilities, and read-only fishing and DLC references.
 - Compare inventories, export a CSV, save a separate `.dat`, or overwrite a slot with a verified backup.
-- Switch the interface, item names and descriptions, and master quartz effects between English and Russian.
+- Switch the interface between English and Russian. The optional Russian dictionary also translates item names, descriptions, and master quartz effects.
 
 ## Requirements
 
@@ -25,11 +25,19 @@ An offline inventory editor for **The Legend of Heroes: Trails of Cold Steel II*
 
 Download the Windows ZIP and its separate `SHA256SUMS.txt`. [GitHub Releases](https://github.com/Sqzzzzzzz/Cold-Steel-II-Save-Editor/releases/latest)
 
+Use this same release page when sharing the editor. It follows the latest published stable version.
+
 ## Installation
 
 1. Compare the archive's SHA-256 with `SHA256SUMS.txt`. On Windows, run `Get-FileHash -Algorithm SHA256 -LiteralPath '<archive.zip>'`.
 2. Extract `Cold_Steel_II_Save_Editor.exe` from the ZIP and run it. The executable includes Python and Qt.
 3. If Steam detection misses the installation, choose **Tools → Scan game folder** and select the folder containing `data`. The Courageous background and original inventory icons are loaded from your installed game when the catalog is scanned.
+
+## Updates
+
+Install version 1.0.5 or later from the release page once to get in-app updates. The standalone Windows EXE checks GitHub Releases in the background on startup. In **Tools → Settings**, use **Check for updates** to check manually or turn off **Check for updates at startup**.
+
+The editor shows the release notes before downloading. If you confirm installation, it downloads the Windows ZIP, verifies its SHA-256 against `SHA256SUMS.txt`, and restarts with the updated executable. The published ZIP determines which optional resources the new executable includes.
 
 ## How to Use
 
@@ -61,20 +69,28 @@ To undo a write, open the edited slot and choose **Tools → Restore Backup**. R
 
 - Only the tested Steam PC format is supported. A separate export does not register a new slot in the game.
 - Service records are hidden. Quest items, recipes, Black Records, and equipped master quartz or ARCUS covers are protected. Editing DLC items requires their presence in the original slot.
-- The release includes Russian names and descriptions for all 1,205 catalog entries verified against Steam build 3518949. English uses the original game text.
+- The optional Russian dictionary covers all 1,205 catalog names and descriptions verified against Steam build 3518949. English uses the original game text.
 - The Windows EXE is unsigned. The themed build was tested in-game by loading an isolated copy and confirming **Tear Balm ×73** in the inventory and in game-generated autosaves.
 
 ## Build & Test
 
+Use 64-bit Python 3.14.4 to match CI. With the Python Install Manager, run `py install 3.14.4` before creating the virtual environment.
+
 ```powershell
-python -m venv .venv
+py -3.14 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements-build.txt
 .venv\Scripts\python.exe -m unittest discover -v
 .venv\Scripts\python.exe build_preview.py --without-assets
 .venv\Scripts\python.exe package_release.py --portable
 ```
 
-The commands above build the standard package used in CI. See [local build options](docs/asset-provenance.md) for the game icon, Russian item dictionary, and artwork. The packaging script extracts and runs the ZIP in both languages before writing its checksum. Pass `--save <path>` to exercise startup with a temporary copy of a real slot. The integration tests use the local Steam installation and copy genuine saves before writing.
+CI sets `QT_QPA_PLATFORM=offscreen` for the `unittest` step. The integration tests use the editor's Steam library discovery and copy genuine saves before writing.
+
+The commands above build the standard CI package, which includes the editor's airship icon and both interface languages. It reads catalog text from the Steam installation. The local standalone build can embed the original game icon, the Russian item dictionary, and an optional color crest. [Local build options](docs/asset-provenance.md)
+
+The packaging script extracts the EXE from the ZIP and checks startup in both languages before writing the checksum. For a real-slot startup check, pass `--save <path>` to test a temporary copy. This check uses the Steam installation found by the editor's automatic game discovery.
+
+For each release, publish the versioned Windows ZIP and its matching `SHA256SUMS.txt` on the same GitHub release. The editor displays the release description as the update notes. In-app installation requires the standalone Windows EXE.
 
 ## Credits & Disclaimer
 

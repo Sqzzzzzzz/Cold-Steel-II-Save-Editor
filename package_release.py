@@ -80,6 +80,19 @@ def validate_onefile(executable: Path, *, original_icon: bool = False):
         raise ValueError('Unexpected private files or game resources embedded in the executable.')
 
 
+def validate_executable_version(executable: Path) -> None:
+    from PyInstaller.utils.win32.versioninfo import read_version_info_from_executable
+
+    version = read_version_info_from_executable(str(executable))
+    if version is not None:
+        fixed = version.ffi
+        parts = (fixed.fileVersionMS >> 16, fixed.fileVersionMS & 0xFFFF,
+                 fixed.fileVersionLS >> 16, fixed.fileVersionLS & 0xFFFF)
+        if parts == (*map(int, VERSION.split('.')), 0):
+            return
+    raise ValueError(f'The executable version does not match v{VERSION}. Rebuild first.')
+
+
 def package(*, portable: bool, tag: str | None, save: Path | None, original_icon: bool = False) -> Path:
     if tag is not None and tag != f'v{VERSION}':
         raise ValueError(f'Tag must be v{VERSION}.')
@@ -108,6 +121,7 @@ def package(*, portable: bool, tag: str | None, save: Path | None, original_icon
             or unpack_from('<H', binary, pe+4)[0] != 0x8664
             or unpack_from('<H', binary, pe+92)[0] != 2):
         raise ValueError('Expected a 64-bit Windows GUI executable.')
+    validate_executable_version(executable)
 
     output = ROOT / 'release' / (variant if portable else 'local')
     output.mkdir(parents=True, exist_ok=True)

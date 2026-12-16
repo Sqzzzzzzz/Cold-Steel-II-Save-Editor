@@ -6,7 +6,7 @@ from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
 from threading import Event
-from unittest import TestCase, skipUnless
+from unittest import SkipTest, TestCase
 from unittest.mock import patch
 
 from PySide6.QtCore import QItemSelectionModel, QPoint, QSettings, QSize, QTimer, Qt
@@ -16,7 +16,8 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QStyle, QS
 
 from item_catalog import CatalogItem, NOTEBOOK_IDS
 from edit_changes import EditChanges
-from qt_backend import EditorCore, ITEM_TABLE, STEAM_GAME, ScanResult, find_game_install, scan_game_tables, write_csv
+from game_art import GameArt, import_art
+from qt_backend import EditorCore, ITEM_TABLE, ScanResult, find_game_install, scan_game_tables, write_csv
 from qt_changes_dialog import ChangesDialog
 from qt_window import MainWindow
 from cs2 import INVENTORY_END, INVENTORY_OFFSET, SAVE_HEADER, SAVE_SIZE
@@ -332,13 +333,19 @@ class CleanWindowTests(TestCase):
                 app.processEvents()
 
 
-@skipUnless((STEAM_GAME / ITEM_TABLE).is_file(), "Cold Steel II Steam item table unavailable")
 class NativeWindowTests(TestCase):
     @classmethod
     def setUpClass(cls):
+        game = find_game_install()
+        if game is None:
+            raise SkipTest("Cold Steel II Steam item table unavailable")
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setStyle("Fusion")
-        cls.scan = scan_game_tables(STEAM_GAME)
+        cls.scan = scan_game_tables(game)
+        art = TemporaryDirectory()
+        cls.addClassCleanup(art.cleanup)
+        cls.art_directory = Path(art.name)
+        import_art(game, cls.art_directory)
 
     def setUp(self):
         self.directory = TemporaryDirectory()
@@ -346,7 +353,8 @@ class NativeWindowTests(TestCase):
         profile = QSettings(str(Path(self.directory.name) / "settings.ini"), QSettings.Format.IniFormat)
         self.core = EditorCore(profile=profile)
         self.core.apply_scan_result(self.scan)
-        self.window = MainWindow(self.core)
+        with patch("qt_window.GameArt", return_value=GameArt(self.art_directory)):
+            self.window = MainWindow(self.core)
         self.window.initial_load_timer.stop()
         self.window.show()
         self.app.processEvents()

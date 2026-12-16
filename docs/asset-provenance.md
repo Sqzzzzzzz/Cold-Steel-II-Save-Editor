@@ -1,6 +1,6 @@
 # Local game artwork
 
-The standard CI build uses the editor's airship icon in `branding/app.ico`. The v1.0.4 download in this private repository embeds the original executable icon, the Russian item dictionary, and the color Thors crest. Both builds extract the original UI and item icons from the installed game and read the Courageous background from the intro movie. The editor uses Steam's local logo cache when available. The generated artwork stays in `%LOCALAPPDATA%\ColdSteelSaveEditor`. The README screenshot shows a demo inventory.
+The standard CI build uses the editor's airship icon in `branding/app.ico`. The v1.0.4 download embeds the original executable icon, the Russian item dictionary, and the color Thors crest. Both builds extract the original UI and item icons from the installed game and read the Courageous background from the intro movie. The editor uses Steam's local logo cache when available. The generated artwork stays in `%LOCALAPPDATA%\ColdSteelSaveEditor`. The README screenshot shows a demo inventory.
 
 | Local file | Source |
 | --- | --- |

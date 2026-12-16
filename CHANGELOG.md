@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.5
+
+- Check GitHub Releases for Windows updates at startup or from Tools.
+- Show the release notes before downloading, verify the ZIP checksum, and install after confirmation.
+- Run integration tests against games in additional Steam libraries and load game artwork from temporary test folders.
+
 ## 1.0.4
 
 - Display the Thors crest in the title bar and below the sidebar navigation.

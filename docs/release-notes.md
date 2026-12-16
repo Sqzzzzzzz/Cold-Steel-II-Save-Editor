@@ -1,25 +1,24 @@
-# Cold Steel II Save Editor v1.0.4
+# Cold Steel II Save Editor v1.0.5
 
 ## Overview
 
 An offline Windows inventory editor for the Steam PC version of *The Legend of Heroes: Trails of Cold Steel II*.
 
-## Features
+## What's new
 
-- Detect Steam installations and recent saves, or open a `.dat` or `.bak` file manually.
-- Search, sort, and filter the installed game's catalog and inventory. Edit quantities in batches, review changes, and undo or reset before saving.
-- Export inventory to CSV, write a separate save copy, or overwrite the open slot with a verified backup. Restore that backup from the Tools panel.
-- Switch between English and Russian controls, item names, and descriptions. Item data comes from the installed game.
+- The standalone Windows editor checks GitHub Releases for a newer version in the background at startup.
+- Review the release notes before downloading, then confirm installation and restart. The editor verifies the downloaded ZIP's SHA-256 before applying the update.
+- Use **Tools → Settings** to check manually or turn off startup checks.
 
-## Improvements
+## Fixes
 
-- The color Thors Military Academy crest appears beside the title and below the sidebar navigation.
-- Russian descriptions cover all 1,205 catalog entries and 75 distinct master quartz effect titles. English uses the original Steam text.
-- The Windows EXE uses the original Steam game icon.
+- Integration tests now locate the game in additional Steam libraries and import game artwork into temporary test folders.
 
 ## Installation
 
 Extract and run `Cold_Steel_II_Save_Editor.exe`. The ZIP contains one standalone executable with Python and Qt included. Keep the Steam PC game installed for access to its item tables.
+
+Install this release manually to add the updater, then use the editor for future updates. The same download page follows the latest stable version. [Latest release](https://github.com/Sqzzzzzzz/Cold-Steel-II-Save-Editor/releases/latest)
 
 ## Requirements
 
@@ -32,10 +31,10 @@ Close the game before overwriting a slot. The editor creates and verifies a back
 
 ## Downloads
 
-- `Cold-Steel-II-Save-Editor-v1.0.4-Windows.zip` contains only `Cold_Steel_II_Save_Editor.exe`.
+- `Cold-Steel-II-Save-Editor-v1.0.5-Windows.zip` contains only `Cold_Steel_II_Save_Editor.exe`.
 - `SHA256SUMS.txt` is a separate release download with the SHA-256 checksum for the ZIP.
 
-The executable uses Qt and Qt for Python under LGPLv3 and FFmpeg under LGPLv2.1 or later. [Third-party notices, sources and rebuild instructions](https://github.com/Sqzzzzzzz/Cold-Steel-II-Save-Editor/blob/v1.0.4/third_party/README.md)
+The executable uses Qt and Qt for Python under LGPLv3 and FFmpeg under LGPLv2.1 or later. [Third-party notices, sources and rebuild instructions](https://github.com/Sqzzzzzzz/Cold-Steel-II-Save-Editor/blob/v1.0.5/third_party/README.md)
 
 ## Known Limitations
 

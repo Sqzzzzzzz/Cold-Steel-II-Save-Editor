@@ -30,6 +30,7 @@ from edit_changes import EditChanges
 from qt_inventory_model import InventoryModel, ItemRow
 from qt_first_launch import FirstLaunchPage
 from qt_errors import error_text
+from qt_updates import UpdateController, standalone_executable
 from save_storage import SteamSaveStorage
 from item_catalog import NOTEBOOK_IDS, STAT_NAMES
 from version import VERSION
@@ -126,9 +127,10 @@ class ScanWorker(QObject):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self,core=None):
+    def __init__(self,core=None,*,enable_updates=False):
         super().__init__()
         self.core=core if core is not None else EditorCore(storage=SteamSaveStorage())
+        self.updates=UpdateController(self,standalone_executable()) if enable_updates else None
         self.setWindowTitle(f'{APP_NAME} v{VERSION}')
         self.art = GameArt()
         self._backdrop_frame=None
@@ -549,6 +551,13 @@ class MainWindow(QMainWindow):
           ('Настройки',[('Отменить изменение',self.undo),('Сбросить изменения',self.reset),
                         ('Избранное: выбранный предмет',self.favorite)])
         ]
+        self.update_at_startup=None
+        if self.updates is not None:
+            specs[-1][1].append(('Проверить обновления',self.updates.check))
+            if self.updates.executable is not None:
+                self.update_at_startup=HudCheckBox()
+                self.update_at_startup.setChecked(self.updates.startup_enabled)
+                self.update_at_startup.toggled.connect(self.updates.set_startup_enabled)
         self.tools_title=glass_label('ИНСТРУМЕНТЫ И ДИАГНОСТИКА','section',14)
         grid.addWidget(self.tools_title,0,0,1,2)
         self.tool_groups=[]
@@ -561,6 +570,8 @@ class MainWindow(QMainWindow):
                 b.setMinimumHeight(40);b.setMaximumHeight(42)
                 pl.addWidget(b)
                 self.tool_btns[title]=b
+            if name=='Настройки' and self.update_at_startup is not None:
+                pl.addWidget(self.update_at_startup)
             pl.addStretch();grid.addWidget(pane,1+i//2,i%2)
             self.tool_groups.append((lbl,items))
         self.scan_state=glass_label('Сканирование ещё не выполнялось','muted',11)
@@ -786,6 +797,8 @@ class MainWindow(QMainWindow):
              label.setText(t(ru,en))
         for ru,btn in self.tool_btns.items():
             btn.setText(t(ru, TOOL_EN.get(ru,ru)))
+        if self.update_at_startup is not None:
+            self.update_at_startup.setText(t('Проверять обновления при запуске','Check for updates at startup'))
         self._refresh_section_headers()
         if getattr(self,'_notice_text',None):self.notice.setText(self.msg(*self._notice_text))
         self.resizeEvent_as_layout()
@@ -1891,12 +1904,18 @@ class MainWindow(QMainWindow):
         else:super().keyPressEvent(event)
 
     def closeEvent(self,event):
+        if self.updates is not None and not self.updates.can_close():
+            event.ignore()
+            return
         if self._file_job is not None or self.scan_thread is not None:
             self._close_after_work=True
             event.ignore()
             return
         self._close_after_work=False
         if not self.confirm_dirty():event.ignore();return
+        if self.updates is not None and not self.updates.finish_close():
+            event.ignore()
+            return
         if self._backdrop_frame is not None:self._backdrop_frame.stop()
         self.initial_load_timer.stop()
         self._file_pool.shutdown(wait=False)
@@ -1916,7 +1935,8 @@ TOOL_EN={
  'Отчёт: отсутствующие иконки':'Report: missing icons',
  'Экспорт инвентаря в CSV':'Export inventory to CSV',
  'Отменить изменение':'Undo edit','Сбросить изменения':'Reset edits',
- 'Избранное: выбранный предмет':'Favorite selected item'}
+ 'Избранное: выбранный предмет':'Favorite selected item',
+ 'Проверить обновления':'Check for updates'}
 
 GROUP_EN={'quartz':'Quartz','equipment':'Equipment','consumables':'Consumables',
  'library':'Books & recipes','cosmetics':'Cosmetics','fishing':'Fishing','special':'Other items'}
