@@ -5,13 +5,13 @@ from functools import partial
 import os
 from pathlib import Path
 import sys
-from threading import Thread
+from threading import Event, Thread
 
-from PySide6.QtCore import QObject, QTimer, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QTextDocument
+from PySide6.QtCore import QObject, QSize, QTimer, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QFont, QFontMetrics, QTextDocument
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QTextBrowser, QVBoxLayout
 
-from qt_hud_widgets import HudButton
+from qt_hud_widgets import HudButton, fit_dialog_to_screen
 from release_updates import RELEASES_URL, ReleaseUpdate, check_for_update
 from version import VERSION
 from windows_updater import launch_installer, stage_update
@@ -38,6 +38,8 @@ class ReleaseNotes(QTextBrowser):
 
 
 class UpdateDialog(QDialog):
+    cancel_download = Signal()
+
     def __init__(self, window, update: ReleaseUpdate, can_install: bool):
         super().__init__(window)
         self.update = update
@@ -48,7 +50,6 @@ class UpdateDialog(QDialog):
         self.setStyleSheet(window.styleSheet())
         t = window.msg
         self.setWindowTitle(t("Обновление редактора", "Editor update"))
-        self.resize(690, 480)
 
         layout = QVBoxLayout(self)
         heading = QLabel(t(f"Доступна версия {update.version}", f"Version {update.version} is available"))
@@ -79,9 +80,12 @@ class UpdateDialog(QDialog):
         layout.addWidget(self.progress)
 
         buttons = QHBoxLayout()
-        self.github = HudButton(t("Страница релиза", "GitHub Releases"))
+        self.github = HudButton("GitHub")
+        self.github.setToolTip(t("Страница релиза", "GitHub Releases"))
         self.github.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(RELEASES_URL)))
-        self.later = HudButton(t("Позже", "Later"))
+        self._later_label = t("Позже", "Later")
+        self._cancel_label = t("Отмена", "Cancel")
+        self.later = HudButton(self._later_label)
         self.later.clicked.connect(self.reject)
         self.install = HudButton(t("Обновить и перезапустить", "Update and restart"))
         self.install.setProperty("role", "primary")
@@ -90,7 +94,19 @@ class UpdateDialog(QDialog):
         buttons.addWidget(self.later)
         buttons.addWidget(self.install)
         layout.addLayout(buttons)
+        # Match the font and padding that HudButton uses when painting labels.
+        for button, labels in ((self.github, (self.github.text(),)),
+                               (self.later, (self._later_label, self._cancel_label)),
+                               (self.install, (self.install.text(),))):
+            button.ensurePolished()
+            font = button.font()
+            font.setPixelSize(14)
+            font.setStretch(93)
+            font.setWeight(QFont.Weight.Normal)
+            metrics = QFontMetrics(font)
+            button.setMinimumSize(max(metrics.horizontalAdvance(label) for label in labels) + 28, 40)
         self.install.setVisible(can_install)
+        fit_dialog_to_screen(self, QSize(690, 480))
 
     def set_status(self, message: str):
         self.status.setText(message)
@@ -99,15 +115,20 @@ class UpdateDialog(QDialog):
     def set_downloading(self, active: bool):
         self.downloading = active
         self.progress.setVisible(active)
-        for button in (self.later, self.install, self.github):
+        self.later.setText(self._cancel_label if active else self._later_label)
+        self.later.setEnabled(True)
+        for button in (self.install, self.github):
             button.setEnabled(not active)
 
     def reject(self):
-        if not self.downloading:
+        if self.downloading:
+            self.cancel_download.emit()
+        else:
             super().reject()
 
     def closeEvent(self, event):
         if self.downloading:
+            self.reject()
             event.ignore()
             return
         super().closeEvent(event)
@@ -124,6 +145,8 @@ class UpdateController(QObject):
         self._manual = False
         self._staged = None
         self._install_on_close = False
+        self._cancel_download = None
+        self._close_after_download = False
         self._startup = QTimer(self)
         self._startup.setSingleShot(True)
         self._startup.timeout.connect(partial(self.check, automatic=True))
@@ -169,7 +192,10 @@ class UpdateController(QObject):
 
         self._job = job
         self._complete = complete
-        Thread(target=work, daemon=True, name="cs2-update").start()
+        try:
+            Thread(target=work, daemon=True, name="cs2-update").start()
+        except RuntimeError as error:
+            job.set_exception(error)
         self._poll.start()
 
     def _finish_job(self):
@@ -195,6 +221,7 @@ class UpdateController(QObject):
             return
         self.dialog = UpdateDialog(self.window, update, self.executable is not None)
         self.dialog.install.clicked.connect(self._install)
+        self.dialog.cancel_download.connect(self._cancel)
         self.dialog.finished.connect(self._dismiss)
         self.dialog.show()
 
@@ -219,16 +246,31 @@ class UpdateController(QObject):
         t = self.window.msg
         self.dialog.set_status(t("Загружаем и проверяем обновление…", "Downloading and verifying the update…"))
         self.dialog.set_downloading(True)
-        self._run(partial(stage_update, self.dialog.update, self.executable), self._downloaded)
+        cancel = self._cancel_download = Event()
+        self._run(partial(stage_update, self.dialog.update, self.executable, cancel=cancel), self._downloaded)
+
+    def _cancel(self):
+        self._cancel_download.set()
+        self.dialog.later.setEnabled(False)
+        self.dialog.set_status(self.window.msg("Отменяем загрузку…", "Cancelling the download…"))
 
     def _downloaded(self, job):
+        cancelled = self._cancel_download.is_set()
+        self._cancel_download = None
         self.dialog.set_downloading(False)
         try:
             self._staged = job.result()
         except Exception as error:
-            self.dialog.set_status(self.window.msg("Загрузка обновления не удалась.",
-                                                   "The update could not be downloaded."))
-            self._error(self.dialog.status.text(), error)
+            if not cancelled:
+                self.dialog.set_status(self.window.msg("Загрузка обновления не удалась.",
+                                                       "The update could not be downloaded."))
+                self._error(self.dialog.status.text(), error)
+                return
+        if cancelled:
+            self.dialog.reject()
+            if self._close_after_download:
+                self._close_after_download = False
+                self.window.close()
             return
         self._restart()
 
@@ -245,6 +287,8 @@ class UpdateController(QObject):
 
     def can_close(self) -> bool:
         if self.dialog is not None and self.dialog.downloading:
+            self._close_after_download = True
+            self._cancel()
             self.dialog.raise_()
             return False
         return True

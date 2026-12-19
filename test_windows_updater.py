@@ -22,7 +22,7 @@ class WindowsUpdaterTests(TestCase):
         self.executable.write_bytes(self.original)
 
     def stage(self, contents):
-        def download(release, destination):
+        def download(release, destination, *, cancel=None):
             destination.write_bytes(contents)
             return sha256(contents).hexdigest()
 
@@ -134,7 +134,7 @@ class WindowsUpdaterTests(TestCase):
         staged.cleanup()
         self.assertFalse(staged.directory.exists())
 
-        def fail(release, destination):
+        def fail(release, destination, *, cancel=None):
             destination.write_bytes(b"partial payload")
             raise UpdateError("incomplete download")
 

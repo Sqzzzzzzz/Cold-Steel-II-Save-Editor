@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import datetime
+import logging
 import os
 from pathlib import Path
 from struct import Struct, unpack_from
@@ -170,7 +171,11 @@ class Save:
                     # Keep both snapshots for explicit recovery instead of racing a second replacement.
                     raise ValueError(f"A concurrent save was preserved as: {displaced}")
                 verify_written(path, candidate)
-                displaced.unlink()
+                try:
+                    displaced.unlink(missing_ok=True)
+                except OSError as exc:
+                    # The write and the regular backup are already verified.
+                    logging.getLogger(__name__).warning("Could not remove the redundant save snapshot: %s", exc)
             else:
                 verify_source()
                 os.replace(temporary, path)
@@ -224,6 +229,9 @@ def staged_file(destination: Path, data: bytes):
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
+        with temporary.open("rb") as stream:
+            if stream.read(len(data) + 1) != data:
+                raise ValueError(f"The written file failed verification: {destination}")
         yield temporary
     finally:
         if temporary is not None:

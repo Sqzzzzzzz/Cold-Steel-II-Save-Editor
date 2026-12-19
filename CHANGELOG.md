@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.6
+
+- Verify staged save data before publishing it and keep a successful save marked as successful if Windows still holds the extra backup file open.
+- Fall back to the standard Steam save directory when the remembered folder is inaccessible. Improve English catalog imports and handle invalid Steam registry paths.
+- Allow canceling an update download and handle invalid release metadata, download timeouts, and failures to start a background check.
+- Fit the update and change review dialogs to smaller work areas and improve the readability of buttons and quantity headers.
+- Speed up sorting with many selected rows, repair incomplete artwork caches, and write cached background images off the UI thread.
+- Build the Windows x64 package with Python 3.14.11.
+
 ## 1.0.5
 
 - Check GitHub Releases for Windows updates at startup or from Tools.

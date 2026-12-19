@@ -13,14 +13,14 @@ from datetime import datetime
 from pathlib import Path
 from operator import attrgetter
 
-from PySide6.QtCore import Qt, QTimer, QSize, QRectF, QRect, QPoint, QPointF, Signal, Slot, QObject, QThread, QSignalBlocker, QUrl, QEvent, QItemSelection, QItemSelectionModel, QLibraryInfo, QTranslator
-from PySide6.QtGui import QColor, QPainter, QPen, QFont, QFontMetrics, QPolygonF, QPixmap, QIcon, QPainterPath, QLinearGradient, QBrush, QRadialGradient, QDesktopServices, QPixmapCache, QRegion
+from PySide6.QtCore import Qt, QTimer, QSize, QRect, QPoint, Signal, Slot, QObject, QThread, QSignalBlocker, QUrl, QEvent, QItemSelection, QItemSelectionModel, QLibraryInfo, QTranslator
+from PySide6.QtGui import QColor, QPainter, QPen, QFont, QPixmap, QIcon, QPainterPath, QLinearGradient, QBrush, QDesktopServices, QPixmapCache, QRegion
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton, QLineEdit,
+    QApplication, QMainWindow, QWidget, QFrame, QLabel, QLineEdit,
     QSpinBox, QComboBox, QCheckBox, QTreeWidget, QTreeWidgetItem, QTableView,
     QHeaderView, QAbstractItemView, QHBoxLayout, QVBoxLayout,
     QGridLayout, QStackedWidget, QMessageBox, QFileDialog, QScrollArea,
-    QPlainTextEdit, QSizePolicy, QStyle, QStatusBar, QSizeGrip
+    QPlainTextEdit, QSizePolicy, QSizeGrip
 )
 
 from categories import GROUPS, CATEGORY_NAMES, CATEGORY_TO_GROUP, category_of, item_in_category
@@ -763,9 +763,6 @@ class MainWindow(QMainWindow):
         selected_source=self.source.currentIndex()
         self.source.blockSignals(True);self.source.clear();self.source.addItems(sources)
         self.source.setCurrentIndex(max(0,selected_source));self.source.blockSignals(False)
-        headers=(t('Предмет','Item'),'ID',t('Категория','Category'),t('В инвентаре','Owned'))
-        for table in (self.cat_table,self.inv_table):
-            table.model().set_headers(headers)
         self.add_one.setText(t('Установить по 1','Set 1 each'))
         self.add_bulk.setText(t('Задать количество','Apply to selected'))
         self.del_bulk.setText(t('Удалить выбранные','Remove selected'))
@@ -835,8 +832,12 @@ class MainWindow(QMainWindow):
         )
         for (btn,short,long),button_width in zip(pairs,widths):
             btn.setFixedWidth(button_width);btn.setText(self.msg(*(short if compact else long)))
-        for i,value in enumerate((62,109,82) if compact else (70,133,108),start=1):self.cat_table.setColumnWidth(i,value)
-        for i,value in enumerate((62,109,82) if compact else (70,133,108),start=1):self.inv_table.setColumnWidth(i,value)
+        owned_header = self.msg('Кол-во' if compact else 'В инвентаре', 'Owned')
+        headers = (self.msg('Предмет', 'Item'), 'ID', self.msg('Категория', 'Category'), owned_header)
+        for table in (self.cat_table, self.inv_table):
+            table.model().set_headers(headers)
+            for column, width in enumerate((62, 109, 82) if compact else (70, 133, 108), start=1):
+                table.setColumnWidth(column, width)
         self.footer_row.layout().setContentsMargins(rail+8,2,4,0)
         self.btn_latest.setToolTip(self.msg('Открыть последнее сохранение (F5)','Open latest save (F5)') if self.core.storage else
                                    self.msg('Загрузить учебный инвентарь (F5)','Load sample inventory (F5)'))
@@ -1203,7 +1204,14 @@ class MainWindow(QMainWindow):
         return CATEGORY_EN.get(key,key.title())
 
     def selected_ids(self,table):
-        return [index.data(Qt.ItemDataRole.UserRole) for index in table.selectionModel().selectedRows()]
+        selection = table.selectionModel()
+        model = table.model()
+        spans = selection.selection()
+        last_column = model.columnCount() - 1
+        if all(span.left() == 0 and span.right() == last_column for span in spans):
+            item_ids = (row.item_id for span in spans for row in model.rows[span.top():span.bottom() + 1])
+            return list(dict.fromkeys(item_ids))
+        return [index.data(Qt.ItemDataRole.UserRole) for index in selection.selectedRows()]
 
     def _sync_selection(self,table,ids=None):
         section=getattr(self,'current_section','catalog')

@@ -5,14 +5,14 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView,
 )
-from qt_hud_widgets import HudButton, hud_icon
+from qt_hud_widgets import HudButton, fit_dialog_to_screen, hud_icon
 
 
 class ChangesDialog(QDialog):
     def __init__(self,window,save_mode=None):
         super().__init__(window)
         self.setObjectName('changesDialog');self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground,True);self.setWindowTitle(window.msg('Просмотр изменений','Review changes'))
-        self.setModal(True);self.resize(860,520);self.setMinimumSize(650,380)
+        self.setModal(True)
         self.setStyleSheet(window.styleSheet())
         self.window_editor=window
         t=window.msg;window.edit_changes.refresh(window.core.save)
@@ -77,3 +77,4 @@ class ChangesDialog(QDialog):
             self.proceed.clicked.connect(self.accept)
             buttons.addWidget(self.proceed)
         layout.addLayout(buttons)
+        fit_dialog_to_screen(self, QSize(860, 520), QSize(650, 380))

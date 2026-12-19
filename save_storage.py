@@ -28,7 +28,7 @@ def _saved_games() -> Path:
 
 
 STEAM_SAVE_DIRECTORY = _saved_games() / "Falcom" / "ed8_2"
-SLOT_NAME = re.compile(r"(?:save[01]\d{2}|autosave\d{2})\.dat", re.IGNORECASE)
+SLOT_NAME = re.compile(r"(?:save[01]\d{2}|autosave\d{2})\.dat", re.ASCII | re.IGNORECASE)
 
 
 class InventorySession:

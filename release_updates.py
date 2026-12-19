@@ -11,6 +11,7 @@ from shutil import copyfileobj
 from stat import S_IFMT, S_IFREG
 from struct import unpack_from
 from tempfile import TemporaryFile
+from threading import Event
 from time import monotonic
 from typing import BinaryIO
 from urllib.parse import urlsplit
@@ -67,7 +68,14 @@ class ReleaseRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _transfer(url: str, output: BinaryIO, limit: int, *, asset: bool = False) -> str:
+def _check_cancelled(cancel: Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise UpdateError("The update download was cancelled.")
+
+
+def _transfer(url: str, output: BinaryIO, limit: int, *, asset: bool = False,
+              cancel: Event | None = None) -> str:
+    _check_cancelled(cancel)
     opener = build_opener(ReleaseRedirects(asset=asset))
     headers = {
         "User-Agent": "ColdSteelIISaveEditor",
@@ -83,10 +91,15 @@ def _transfer(url: str, output: BinaryIO, limit: int, *, asset: bool = False) ->
                 raise UpdateError("GitHub returned an invalid update size.")
             if int(length) > limit:
                 raise UpdateError("The update download exceeds its size limit.")
-        while chunk := response.read1(CHUNK_SIZE):
+        while True:
+            _check_cancelled(cancel)
+            chunk = response.read1(CHUNK_SIZE)
+            _check_cancelled(cancel)
             received += len(chunk)
             if received > limit or monotonic() > deadline:
                 raise UpdateError("The update download exceeded its size or time limit.")
+            if not chunk:
+                break
             output.write(chunk)
             digest.update(chunk)
         if length is not None and received != int(length):
@@ -94,9 +107,9 @@ def _transfer(url: str, output: BinaryIO, limit: int, *, asset: bool = False) ->
     return digest.hexdigest()
 
 
-def _download_bytes(url: str, limit: int, *, asset: bool = False) -> bytes:
+def _download_bytes(url: str, limit: int, *, asset: bool = False, cancel: Event | None = None) -> bytes:
     buffer = BytesIO()
-    _transfer(url, buffer, limit, asset=asset)
+    _transfer(url, buffer, limit, asset=asset, cancel=cancel)
     return buffer.getvalue()
 
 
@@ -112,8 +125,11 @@ def check_for_update(current_version: str) -> ReleaseUpdate | None:
     if not isinstance(latest, dict):
         raise UpdateError("GitHub returned invalid release information.")
     tag = latest.get("tag_name")
-    candidate = VERSION_PATTERN.fullmatch(tag[1:]) if isinstance(tag, str) and tag.startswith("v") else None
-    if candidate is None or latest.get("draft") or latest.get("prerelease"):
+    draft, prerelease = latest.get("draft"), latest.get("prerelease")
+    if not isinstance(tag, str) or not tag.strip() or not isinstance(draft, bool) or not isinstance(prerelease, bool):
+        raise UpdateError("GitHub returned invalid release information.")
+    candidate = VERSION_PATTERN.fullmatch(tag[1:]) if tag.startswith("v") else None
+    if candidate is None or draft or prerelease:
         return None
     if tuple(map(int, candidate.groups())) <= tuple(map(int, current.groups())):
         return None
@@ -130,15 +146,15 @@ def check_for_update(current_version: str) -> ReleaseUpdate | None:
     return update
 
 
-def _archive_checksum(update: ReleaseUpdate) -> str:
-    manifest = _download_bytes(update.asset_url(CHECKSUM_NAME), MAX_CHECKSUM, asset=True).decode("ascii")
+def _archive_checksum(update: ReleaseUpdate, cancel: Event | None = None) -> str:
+    manifest = _download_bytes(update.asset_url(CHECKSUM_NAME), MAX_CHECKSUM, asset=True, cancel=cancel).decode("ascii")
     entry = re.fullmatch(r"([a-fA-F0-9]{64}) [ *]([^\r\n]+)\r?\n?", manifest)
     if entry is None or entry[2] != update.archive_name:
         raise UpdateError("The release checksum does not match the update filename.")
     return entry[1].lower()
 
 
-def _extract_executable(archive: BinaryIO, executable: BinaryIO) -> str:
+def _extract_executable(archive: BinaryIO, executable: BinaryIO, cancel: Event | None = None) -> str:
     archive.seek(0)
     digest = sha256()
     with ZipFile(archive) as release:
@@ -152,6 +168,7 @@ def _extract_executable(archive: BinaryIO, executable: BinaryIO) -> str:
             raise UpdateError("The update ZIP contains an unexpected file.")
         with release.open(entry) as source:
             while chunk := source.read(CHUNK_SIZE):
+                _check_cancelled(cancel)
                 executable.write(chunk)
                 digest.update(chunk)
     return digest.hexdigest()
@@ -177,27 +194,31 @@ def _verify_executable(executable: BinaryIO) -> None:
     raise UpdateError("The update does not contain a 64-bit Windows GUI executable.")
 
 
-def download_update(update: ReleaseUpdate, destination: Path) -> str:
+def download_update(update: ReleaseUpdate, destination: Path, *, cancel: Event | None = None) -> str:
     """Stage a verified executable and return its SHA-256 for the installer."""
     if VERSION_PATTERN.fullmatch(update.version) is None:
         raise UpdateError("The update has an unsupported version number.")
     created = False
     try:
-        expected = _archive_checksum(update)
+        expected = _archive_checksum(update, cancel)
         with TemporaryFile() as archive, TemporaryFile() as executable:
-            actual = _transfer(update.asset_url(update.archive_name), archive, MAX_ARCHIVE, asset=True)
+            actual = _transfer(update.asset_url(update.archive_name), archive, MAX_ARCHIVE, asset=True, cancel=cancel)
             if actual != expected:
                 raise UpdateError("The update ZIP failed SHA-256 verification.")
-            digest = _extract_executable(archive, executable)
+            digest = _extract_executable(archive, executable, cancel)
             _verify_executable(executable)
+            _check_cancelled(cancel)
             with destination.open("xb") as target:
                 created = True
                 copyfileobj(executable, target, CHUNK_SIZE)
+                _check_cancelled(cancel)
         return digest
-    except (OSError, HTTPException, BadZipFile, ValueError, EOFError, ZlibError) as exc:
+    except (UpdateError, OSError, HTTPException, BadZipFile, ValueError, EOFError, ZlibError) as exc:
         if created:
             try:
                 destination.unlink(missing_ok=True)
             except OSError as cleanup_error:
                 raise UpdateError("Could not remove the incomplete staged update.") from cleanup_error
+        if isinstance(exc, UpdateError):
+            raise
         raise UpdateError("Could not download, verify, or stage the Windows update.") from exc

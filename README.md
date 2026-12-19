@@ -18,7 +18,7 @@ An offline inventory editor for **The Legend of Heroes: Trails of Cold Steel II*
 
 ## Requirements
 
-- 64-bit Windows 10 or 11. The Windows package includes Python and Qt.
+- 64-bit Windows 10 version 1809 or later, or Windows 11. The Windows package includes Python and Qt.
 - The Steam PC installation with `data/text/dat_us/t_item.tbl`. The editor was verified against PC 1.4.1, Steam build `3518949`, and 493,976-byte version-8 saves.
 
 ## Download Latest Release
@@ -74,10 +74,11 @@ To undo a write, open the edited slot and choose **Tools → Restore Backup**. R
 
 ## Build & Test
 
-Use 64-bit Python 3.14.4 to match CI. With the Python Install Manager, run `py install 3.14.4` before creating the virtual environment.
+Use 64-bit Python 3.14.11 to match CI. With the Python Install Manager, run `py install --update 3.14.11` before creating the virtual environment.
 
 ```powershell
 py -3.14 -m venv .venv
+.venv\Scripts\python.exe -m pip install pip==26.3.1
 .venv\Scripts\python.exe -m pip install -r requirements-build.txt
 .venv\Scripts\python.exe -m unittest discover -v
 .venv\Scripts\python.exe build_preview.py --without-assets

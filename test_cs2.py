@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 from pathlib import Path
 import os
 from struct import pack_into
@@ -121,6 +122,33 @@ class SaveTests(TestCase):
             self.assertEqual(destination.read_bytes(), existing)
             self.assertEqual(list(Path(directory).iterdir()), [destination])
 
+    def test_bad_staged_data_is_not_published(self):
+        real_sync = os.fsync
+        original = make_save((0, 2))
+        for overwrite in (False, True):
+            with self.subTest(overwrite=overwrite), TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "save001.dat"
+                source.write_bytes(original)
+                target = source if overwrite else root / "copy.dat"
+                save = Save.open(source)
+                save.set_quantity(0, 5, POTION)
+                corrupted = False
+
+                def corrupt_first_staged_write(fd):
+                    nonlocal corrupted
+                    if not corrupted:
+                        os.lseek(fd, SAVE_SIZE - 1, os.SEEK_SET)
+                        os.write(fd, b"x")
+                        corrupted = True
+                    real_sync(fd)
+
+                with patch("cs2.os.fsync", side_effect=corrupt_first_staged_write):
+                    with self.assertRaisesRegex(ValueError, "failed verification"):
+                        save.write(target, original_path=overwrite)
+                self.assertEqual(source.read_bytes(), original)
+                self.assertEqual(list(root.iterdir()), [source])
+
     def test_overwrite_rechecks_source_after_creating_backup(self):
         original = make_save((0, 2))
         newer = make_save((0, 9))
@@ -158,6 +186,27 @@ class SaveTests(TestCase):
             with patch("cs2.replace_with_backup", side_effect=competing_write):
                 backup = save.write(path, original_path=True)
             self.assertEqual(backup.read_bytes(), original)
+            self.assertEqual(Save.open(path).items, {0: 5})
+
+    @skipUnless(os.name == "nt", "Windows replacement semantics")
+    def test_locked_redundant_backup_does_not_fail_the_verified_write(self):
+        with TemporaryDirectory() as directory, ExitStack() as readers:
+            path = Path(directory) / "save001.dat"
+            original = make_save((0, 2))
+            path.write_bytes(original)
+            save = Save.open(path)
+            save.set_quantity(0, 5, POTION)
+
+            def open_after_replacement(target, temporary, displaced):
+                replace_with_backup(target, temporary, displaced)
+                readers.enter_context(displaced.open("rb"))
+
+            with patch("cs2.replace_with_backup", side_effect=open_after_replacement):
+                with self.assertLogs("cs2", level="WARNING") as logs:
+                    backup = save.write(path, original_path=True)
+            self.assertIn("redundant save snapshot", logs.output[0])
+            self.assertEqual(backup.read_bytes(), original)
+            self.assertEqual(backup.with_suffix(".displaced.bak").read_bytes(), original)
             self.assertEqual(Save.open(path).items, {0: 5})
 
     @skipUnless(os.name == "nt", "Windows replacement semantics")
@@ -281,7 +330,8 @@ class SteamStorageTests(TestCase):
             invalid = root / "save019.dat"
             sidecar = root / "autosave00_t.dat"
             clear = root / "save200.dat"
-            for index, path in enumerate((older, latest, invalid, sidecar, clear), 1):
+            lookalike = root / "save0\uff101.dat"
+            for index, path in enumerate((older, latest, invalid, sidecar, clear, lookalike), 1):
                 path.write_bytes(b"not a slot" if path == invalid else make_save((0, index)))
                 os.utime(path, (index, index))
             session = SteamSaveStorage().latest(root)

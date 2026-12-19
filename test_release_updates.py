@@ -2,8 +2,10 @@ import json
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from shutil import copyfileobj
 from struct import pack_into
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
 from unittest.mock import patch
 from urllib.request import Request
@@ -72,6 +74,12 @@ class ReleaseUpdateTests(TestCase):
             with self.subTest(change=change):
                 self.assertIsNone(self.check_fixture(release_information() | change))
 
+    def test_check_rejects_missing_or_malformed_release_metadata(self):
+        for release in ({}, release_information() | {"tag_name": None},
+                        release_information() | {"draft": "false"}):
+            with self.subTest(release=release), self.assertRaisesRegex(UpdateError, "invalid release"):
+                self.check_fixture(release)
+
     def test_check_requires_assets_from_the_expected_release(self):
         release = release_information()
         archive, checksum = release["assets"]
@@ -106,13 +114,37 @@ class ReleaseUpdateTests(TestCase):
                 with self.assertRaisesRegex(UpdateError, message):
                     _transfer(LATEST_API_URL, BytesIO(), 3)
 
-    def stage_fixture(self, archive, destination, *, manifest=None):
+    def test_transfer_checks_the_deadline_when_the_body_finishes(self):
+        with patch("release_updates.build_opener") as opener, patch(
+                "release_updates.monotonic", side_effect=[0, 1, 21]):
+            opener.return_value.open.return_value = FixtureResponse(b"x")
+            with self.assertRaisesRegex(UpdateError, "time limit"):
+                _transfer(LATEST_API_URL, BytesIO(), 3)
+
+    def test_cancelled_transfer_stops_before_writing_the_next_chunk(self):
+        cancelled = Event()
+        response = FixtureResponse(b"data")
+        read = response.read1
+
+        def cancel_during_read(size):
+            cancelled.set()
+            return read(size)
+
+        output = BytesIO()
+        with patch("release_updates.build_opener") as opener, patch.object(
+                response, "read1", side_effect=cancel_during_read):
+            opener.return_value.open.return_value = response
+            with self.assertRaisesRegex(UpdateError, "cancelled"):
+                _transfer(LATEST_API_URL, output, 10, cancel=cancelled)
+        self.assertEqual(output.getvalue(), b"")
+
+    def stage_fixture(self, archive, destination, *, manifest=None, cancel=None):
         if manifest is None:
             manifest = f"{sha256(archive).hexdigest()}  {UPDATE.archive_name}\r\n".encode()
         downloads = {UPDATE.asset_url(CHECKSUM_NAME): manifest, UPDATE.asset_url(UPDATE.archive_name): archive}
         with patch("release_updates.build_opener") as opener:
             opener.return_value.open.side_effect = lambda request, timeout: FixtureResponse(downloads[request.full_url])
-            return download_update(UPDATE, destination)
+            return download_update(UPDATE, destination, cancel=cancel)
 
     def test_stage_returns_executable_digest_and_preserves_existing_destination(self):
         image = pe_fixture()
@@ -124,6 +156,20 @@ class ReleaseUpdateTests(TestCase):
             with self.assertRaises(UpdateError):
                 self.stage_fixture(archive, destination)
             self.assertEqual(destination.read_bytes(), image)
+
+    def test_stage_removes_an_executable_written_just_before_cancellation(self):
+        cancelled = Event()
+        archive = archived((EXECUTABLE_NAME, pe_fixture()))
+
+        def finish_then_cancel(source, target, chunk_size):
+            copyfileobj(source, target, chunk_size)
+            cancelled.set()
+
+        with TemporaryDirectory() as work, patch("release_updates.copyfileobj", side_effect=finish_then_cancel):
+            destination = Path(work) / EXECUTABLE_NAME
+            with self.assertRaisesRegex(UpdateError, "cancelled"):
+                self.stage_fixture(archive, destination, cancel=cancelled)
+            self.assertFalse(destination.exists())
 
     def test_stage_rejects_wrong_checksum_or_filename(self):
         archive = archived((EXECUTABLE_NAME, pe_fixture()))

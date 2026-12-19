@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 from tempfile import mkdtemp
+from threading import Event
 
 from release_updates import ReleaseUpdate, UpdateError, download_update
 
@@ -205,7 +206,7 @@ def _delete_staged_payload(directory: Path) -> None:
         pass
 
 
-def stage_update(update: ReleaseUpdate, executable: Path) -> StagedUpdate:
+def stage_update(update: ReleaseUpdate, executable: Path, *, cancel: Event | None = None) -> StagedUpdate:
     if os.name != "nt":
         raise UpdateError("Automatic installation is available for the Windows executable.")
     directory = None
@@ -216,7 +217,7 @@ def stage_update(update: ReleaseUpdate, executable: Path) -> StagedUpdate:
         with target.open("rb") as stream:
             current_digest = file_digest(stream, "sha256").hexdigest()
         directory = Path(mkdtemp(prefix=_STAGE_PREFIX, dir=target.parent))
-        digest = download_update(update, directory / _PAYLOAD_NAME)
+        digest = download_update(update, directory / _PAYLOAD_NAME, cancel=cancel)
         return StagedUpdate(target, directory, current_digest, digest)
     except BaseException as exc:
         if directory is not None:

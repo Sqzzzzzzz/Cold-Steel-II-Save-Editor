@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QStyle, QStyleOptionButton
 
-from item_catalog import CatalogItem, NOTEBOOK_IDS
+from item_catalog import CatalogItem
 from edit_changes import EditChanges
 from game_art import GameArt, import_art
 from qt_backend import EditorCore, ITEM_TABLE, ScanResult, find_game_install, scan_game_tables, write_csv

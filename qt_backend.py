@@ -62,7 +62,9 @@ def find_game_install(preferred: str = "") -> Path | None:
 
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
-                steam = Path(winreg.QueryValueEx(key, "SteamPath")[0])
+                value, _ = winreg.QueryValueEx(key, "SteamPath")
+                if isinstance(value, str) and value.strip():
+                    steam = Path(value)
         except OSError:
             pass
     candidates = [steam]
@@ -165,13 +167,16 @@ def read_item_text() -> tuple[dict[str, dict[ItemKey, tuple[str, str]]], dict[st
 
 
 def read_english_catalog(path: Path) -> dict[int, tuple[str, str]]:
-    items = [item for item in read_catalog(path).items() if item[1].editable]
+    items = read_catalog(path)
     records = {
         item_id: (item.name, item.description)
-        for item_id, item in items
-        if uses_language(item.name, "en") and (not item.description or uses_language(item.description, "en"))
+        for item_id, item in items.items()
+        if item.listed and uses_language(item.name, "en") and (
+            not item.description or uses_language(item.description, "en")
+        )
     }
-    if len(records) <= len(items) // 2:
+    editable = {item_id for item_id, item in items.items() if item.editable}
+    if len(records.keys() & editable) <= len(editable) // 2:
         raise ValueError("Select an original English catalog. This file contains Russian or another language.")
     return records
 
@@ -331,7 +336,7 @@ class EditorCore:
         directory = self.save_directory
         try:
             return self.storage.latest(directory)
-        except FileNotFoundError:
+        except OSError:
             if directory == STEAM_SAVE_DIRECTORY:
                 raise
             return self.storage.latest(STEAM_SAVE_DIRECTORY)
@@ -367,12 +372,16 @@ class EditorCore:
             return "", ""
         if self.language == "en" and item_id in self.english:
             return self.english[item_id]
-        if self.language == "en" and uses_language(record["name"], "ru"):
-            return "", ""
+        name, description = record["name"], record["description"]
         localized = self.translations.get(self.language, {}).get(item_id)
+        if self.language == "en":
+            if localized is None and uses_language(name, "ru"):
+                return "", ""
+            if uses_language(description, "ru"):
+                description = ""
         if localized is not None:
-            return localized[0], localized[1] or record["description"]
-        return record["name"], record["description"]
+            return localized[0], localized[1] or description
+        return name, description
 
     def item_name(self, item_id: ItemKey) -> str:
         name, _ = self._item_text(item_id)

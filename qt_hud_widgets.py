@@ -9,13 +9,22 @@ from functools import lru_cache
 import math
 from PySide6.QtCore import QEvent, Qt, QPointF, QRect, QRectF, QSize
 from PySide6.QtGui import (
-    QColor, QPainter, QPainterPath, QPen, QBrush, QLinearGradient,
+    QColor, QPainter, QPainterPath, QPen, QLinearGradient,
     QPolygonF, QPixmap, QIcon, QFont, QFontMetrics,
 )
 from PySide6.QtWidgets import (
     QApplication, QWidget, QFrame, QPushButton, QCheckBox, QStyledItemDelegate, QStyle, QStyleOptionButton, QLabel,
 )
 from game_art import ASSETS, HUD_TILES
+
+
+def fit_dialog_to_screen(dialog, preferred: QSize, minimum: QSize | None = None):
+    screen = dialog.parentWidget().screen()
+    # Leave room for the native window frame and title bar.
+    available = screen.availableGeometry().size() - QSize(16, 48)
+    if minimum is not None:
+        dialog.setMinimumSize(minimum.boundedTo(available))
+    dialog.resize(preferred.boundedTo(available))
 
 
 def bevel(rect, cut=7):

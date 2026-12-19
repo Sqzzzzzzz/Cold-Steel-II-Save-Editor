@@ -1,14 +1,16 @@
 """Cache original Cold Steel II icons and import them from a local PC installation."""
 
 import argparse
-from functools import cached_property
+from functools import cached_property, partial
 from hashlib import sha256
 import os
 from pathlib import Path
+from stat import S_ISREG
 from struct import Struct, unpack_from
 from tempfile import TemporaryDirectory
+from time import monotonic
 
-from PySide6.QtCore import QIODevice, QObject, QPoint, QRect, QRectF, QSaveFile, QTimer, Qt, QUrl, Signal
+from PySide6.QtCore import QIODevice, QLockFile, QObject, QPoint, QRect, QRectF, QSaveFile, QThreadPool, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QIcon, QImage, QPainter, QPainterPath, QPixmap, QTransform
 from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
 
@@ -19,6 +21,7 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 COLOR_CREST = ASSETS / "thors-color.png"
 BUNDLED_COLOR_CREST = ASSETS.parent / "branding/thors-color.png"
 ART_CACHE = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".cache")) / "ColdSteelSaveEditor" / "CS2-art-v1"
+ART_READY = ".complete"
 INTRO_MOVIE = Path("data/movie/ed82_OP.avi")
 SECONDARY_TILE = 0x100
 FISH_TILE_START = 0x180
@@ -52,6 +55,26 @@ ITEM_TILES = {
     0xD3: 0x67, 0xD4: 0x68, 0xD5: 0x69, 0xD6: 0x6A, 0xD7: 0x6B,
     0xDD: 0x140, 0xDE: 0x6E,
 }
+SYSTEM_PACKAGE = Path("data/asset/D3D11_us/I_SYSTEM.pkg")
+FISH_PACKAGE = SYSTEM_PACKAGE.with_name("I_NOTE_FISH.pkg")
+SYSTEM_TEXTURES = (
+    ("icons.dds.phyre", "item-atlas.png", 512, 512),
+    ("icons2.dds.phyre", "secondary-atlas.png", 512, 256),
+    ("orbment_mq.dds.phyre", "master-atlas.png", 512, 256),
+    ("campmenu3.png.phyre", "menu-atlas.png", 1024, 512),
+)
+SINGLE_TEXTURES = (
+    ("I_MG002", "min002cd.png.phyre", "blade-ii.png", 512, 512, (4, 3, 120, 157)),
+    ("I_NOTE_MON006", "note_mon006.dds.phyre", "shining-pom.png", 256, 256, (26, 22, 202, 209)),
+    ("I_NOTE_ICONS", "note_ic_main.dds.phyre", "thors.png", 512, 512, (60, 15, 408, 484)),
+)
+JAPANESE_ASSETS = Path("data/asset/D3D11")
+ART_PACKAGES = (SYSTEM_PACKAGE, FISH_PACKAGE, *(JAPANESE_ASSETS / f"{name}.pkg" for name, *_ in SINGLE_TEXTURES))
+GENERATED_ART = (
+    *(output for _, output, *_ in SYSTEM_TEXTURES),
+    *(output for _, _, output, *_ in SINGLE_TEXTURES),
+    "arrow-up.png", "arrow-down.png", "fish-art.png",
+)
 
 
 class GameArt:
@@ -203,9 +226,12 @@ def _decompress_type1(data: bytes, size: int) -> bytes:
     while position < length:
         end = data.find(token, position)
         if end == -1:
-            result.extend(data[position:])
-            break
+            end = length
+        if len(result) + end - position > size:
+            raise ValueError("Cold Steel II texture exceeds its declared size")
         result.extend(data[position:end])
+        if end == length:
+            break
         position = end + 1
         if position >= length:
             raise ValueError("Truncated Cold Steel II texture token")
@@ -245,6 +271,8 @@ def _pkg_textures(path: Path, names: set[str]) -> dict[str, bytes]:
         if count > 1024 or end > length:
             raise ValueError("Invalid Cold Steel II package index")
         index = stream.read(end - 8)
+        if len(index) != end - 8:
+            raise ValueError("Truncated Cold Steel II package index")
         textures = {}
         for name, size, packed, offset, flags in _PKG_ENTRY.iter_unpack(index):
             key = name.split(b"\0", 1)[0].decode("ascii", errors="replace")
@@ -267,13 +295,58 @@ def save_art(image: QImage, path: Path, image_format: str = "PNG") -> None:
         raise OSError(f"Could not cache {path.name}")
 
 
+def _cache_destination(game: Path) -> Path:
+    key = sha256(os.fsencode(game))
+    for package in (*ART_PACKAGES, INTRO_MOVIE):
+        try:
+            state = (game / package).stat()
+        except FileNotFoundError:
+            if package != INTRO_MOVIE:
+                raise
+            key.update(b":no-intro")
+        else:
+            key.update(f":{state.st_size}:{state.st_mtime_ns}".encode("ascii"))
+    return ART_CACHE / key.hexdigest()[:16]
+
+
+def _complete_art(destination: Path) -> bool:
+    if not (destination / ART_READY).is_file():
+        return False
+    for name in GENERATED_ART:
+        try:
+            file = (destination / name).stat()
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        if not S_ISREG(file.st_mode) or not file.st_size:
+            return False
+    return True
+
+
 def prepare_art(game: Path) -> Path:
     if (ASSETS / "item-atlas.png").is_file():
         return ASSETS
-    key = sha256(os.fsencode(game.resolve())).hexdigest()[:16]
-    destination = ART_CACHE / key
-    if not (destination / "item-atlas.png").is_file():
-        import_art(game, destination)
+    game = game.resolve()
+    destination = _cache_destination(game)
+    if _complete_art(destination):
+        return destination
+    ART_CACHE.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(destination.with_suffix(".lock")))
+    lock.setStaleLockTime(0)
+    deadline = monotonic() + 10
+    # Short waits avoid Qt's growing retry interval when the import is nearly done.
+    while not lock.tryLock(25):
+        if lock.error() != QLockFile.LockError.LockFailedError or monotonic() >= deadline:
+            raise OSError("Could not lock the Cold Steel II artwork cache")
+    try:
+        if not _complete_art(destination):
+            marker = destination / ART_READY
+            marker.unlink(missing_ok=True)
+            import_art(game, destination)
+            if _cache_destination(game) != destination:
+                raise ValueError("Cold Steel II artwork changed during import")
+            marker.touch(exist_ok=False)
+    finally:
+        lock.unlock()
     return destination
 
 
@@ -283,7 +356,9 @@ def steam_logo(game: Path) -> QPixmap:
         import winreg
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
-                roots.append(Path(winreg.QueryValueEx(key, "SteamPath")[0]))
+                steam_path, _ = winreg.QueryValueEx(key, "SteamPath")
+                if isinstance(steam_path, str) and steam_path:
+                    roots.append(Path(steam_path))
         except OSError:
             pass
     for root in roots:
@@ -291,6 +366,14 @@ def steam_logo(game: Path) -> QPixmap:
         if not logo.isNull():
             return logo
     return QPixmap()
+
+
+def _cache_backdrop(image: QImage, destination: Path) -> None:
+    try:
+        save_art(image, destination, "JPG")
+    except OSError:
+        # The frame can still be displayed if the optional cache is unavailable.
+        pass
 
 
 class BackdropFrame(QObject):
@@ -327,10 +410,7 @@ class BackdropFrame(QObject):
         if image.isNull():
             return
         self.stop()
-        try:
-            save_art(image, self.destination, "JPG")
-        except OSError:
-            pass
+        QThreadPool.globalInstance().start(partial(_cache_backdrop, QImage(image), self.destination))
         self.ready.emit(image)
 
     def stop(self, *_):
@@ -342,19 +422,11 @@ class BackdropFrame(QObject):
 
 
 def import_art(game: Path, destination: Path) -> None:
-    japanese = game / "data/asset/D3D11"
-    english = game / "data/asset/D3D11_us"
     destination.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination) as directory:
         stage = Path(directory)
-        system_files = (
-            ("icons.dds.phyre", "item-atlas.png", 512, 512),
-            ("icons2.dds.phyre", "secondary-atlas.png", 512, 256),
-            ("orbment_mq.dds.phyre", "master-atlas.png", 512, 256),
-            ("campmenu3.png.phyre", "menu-atlas.png", 1024, 512),
-        )
-        system = _pkg_textures(english / "I_SYSTEM.pkg", {name for name, *_ in system_files})
-        for original, output, width, height in system_files:
+        system = _pkg_textures(game / SYSTEM_PACKAGE, {name for name, *_ in SYSTEM_TEXTURES})
+        for original, output, width, height in SYSTEM_TEXTURES:
             picture = _read_rgba_texture(original, system[original], width, height)
             save_art(picture, stage / output)
             if output == "item-atlas.png":
@@ -363,7 +435,7 @@ def import_art(game: Path, destination: Path) -> None:
                     save_art(cursor.transformed(QTransform().rotate(angle)), stage / f"arrow-{direction}.png")
 
         name = "note_fis.dds.phyre"
-        fish = _read_rgba_texture(name, _pkg_textures(english / "I_NOTE_FISH.pkg", {name})[name], 1024, 1024)
+        fish = _read_rgba_texture(name, _pkg_textures(game / FISH_PACKAGE, {name})[name], 1024, 1024)
         atlas = QImage(576, 384, QImage.Format.Format_RGBA8888)
         atlas.fill(Qt.GlobalColor.transparent)
         painter = QPainter(atlas)
@@ -373,12 +445,8 @@ def import_art(game: Path, destination: Path) -> None:
         painter.end()
         save_art(atlas, stage / "fish-art.png")
 
-        for package, original, output, width, height, crop in (
-            ("I_MG002", "min002cd.png.phyre", "blade-ii.png", 512, 512, (4, 3, 120, 157)),
-            ("I_NOTE_MON006", "note_mon006.dds.phyre", "shining-pom.png", 256, 256, (26, 22, 202, 209)),
-            ("I_NOTE_ICONS", "note_ic_main.dds.phyre", "thors.png", 512, 512, (60, 15, 408, 484)),
-        ):
-            data = _pkg_textures(japanese / f"{package}.pkg", {original})[original]
+        for package, original, output, width, height, crop in SINGLE_TEXTURES:
+            data = _pkg_textures(game / JAPANESE_ASSETS / f"{package}.pkg", {original})[original]
             save_art(_read_rgba_texture(original, data, width, height).copy(*crop), stage / output)
 
         # The primary atlas is published last so readers never see an incomplete first import.
